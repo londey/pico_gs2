@@ -1,41 +1,56 @@
-# 0011: Audio: an I2S DAC and a sound chip in the FPGA
+# 0011: No sound in v1.0; HDMI audio later, streamed from the host
 
-**Status:** Proposed (2026-12-04)
+**Status:** Proposed (2026-12-05)
 
 ## Context
 
-The GPU puts out video only (DVI, 720p, 75 MHz). A console needs sound.
-The game runs on Linux over the 3 Mbaud serial link first and on an RP2350
-over SPI later, and the serial link carries about 33,000 transactions a
-second, nearly all of them needed for drawing. HDMI audio is wanted
-eventually, but means turning the DVI output into HDMI with data islands.
+The GPU puts out video only (DVI, 720p, 75 MHz). A console needs sound, and
+the question is where it comes from. A sound chip in the FPGA (voices
+playing samples from SDRAM, as the PS1's SPU did) was considered, but the
+FPGA is the graphics processor: at v1.1 it uses 78% of its logic cells and
+68% of its block RAM (host-interface §17), and what room is left is
+graphics'.
+
+The host can make sound itself. The RP2350 drives an I2S DAC directly, its
+PIO making the I2S signals and DMA feeding it from the game's mixer
+(pico_racer2's sound plan); on Linux, the game plays through the PC.
 
 ## Decision
 
-docs/design/audio.md has the plan:
-
-- **Output first through an I2S DAC** (PCM5102A, or MAX98357A for a
-  speaker) on the GPIO header's Raspberry Pi I2S pins (GPIO 18, 19 and 21),
-  so Pi DAC boards fit.
-- **The sound is made in the FPGA:** a sound chip whose voices play
-  samples the host has uploaded into SDRAM, as the PS1's SPU did. Not on
-  the RP2350, which would leave the Linux host silent, and not streamed
-  from the host, which would take 73% of the serial link.
-- **Everything on `clk_core`:** 48 kHz exactly, its bit clock from a phase
-  accumulator; no new clock domain.
-- **One sample stream** (a stereo Q1.15 frame per 48 kHz strobe), which the
-  I2S output reads and an HDMI packetiser will read later.
-- **First step, Phase 27:** the clock, the stream, the I2S output and a
-  power-on test chime, with no change to the host interface.
+- **v1.0 is graphics only.** The GPU makes no sound and has no audio pins,
+  registers or interface. Interface version 2 is unchanged.
+- **Sound is the host's.** On the RP2350, an I2S DAC on its own pins
+  (PCM5102A for line out, MAX98357A for a speaker), driven by PIO and DMA.
+- **HDMI audio may come after v1.0,** by the host streaming the samples it
+  already makes into the GPU, which sends them in HDMI data islands. Not
+  planned yet; the notes below keep what it would need.
 
 ## Consequences
 
-- Sound works the same with either host, for a few transactions a sound.
-- The voices are interface version 3: new registers, none of version 2's
-  changed.
-- The FPGA, at 78% of its cells, has to find room for the voices; their
-  count is the knob.
-- HDMI audio later is a consumer of the same stream, and needs N = 6,144,
-  CTS = 75,000 at 48 kHz against the 75 MHz pixel clock.
-- If the DAC dislikes the fractional bit clock, integer clocks at
-  48.828 kHz are a rebuild away, at the cost of a non-standard rate for HDMI.
+- No FPGA resources, timing or SDRAM bandwidth go to audio in v1.0.
+- Sound comes out of the host's DAC, not the HDMI cable, until HDMI audio
+  is built.
+- If HDMI audio is built later:
+  - **The link carries the samples.** Over SPI (about 1.9 MB/s,
+    host-interface §11), with four 16-bit samples in a 64-bit write:
+    22,050 Hz mono is about 5,500 transactions a second (about 90 a 60 fps
+    frame, under 3% of SPI); 48 kHz stereo is 24,000 a second (400 a
+    frame, about 11%). Over the 3 Mbaud serial link, 48 kHz stereo would
+    take 73%, so HDMI audio is for the SPI link. How the samples arrive
+    (a register written into a FIFO, or a ring in SDRAM the GPU reads) and
+    how the host is paced (the FIFO's fill in `STATUS`, or credits) is
+    for that plan, as an interface version 3.
+  - **Clocking:** everything stays on `clk_core`. HDMI wants a standard
+    rate; at 48 kHz against the 75 MHz pixel clock, audio clock
+    regeneration's N = 6,144 and CTS = 75 MHz × 6,144 / (128 × 48 kHz) =
+    75,000, a constant. The host's rate and the GPU's drift apart (two
+    crystals), so the GPU's sample FIFO needs a few milliseconds of slack
+    and the host paces itself by the GPU's demand, or the GPU resamples.
+  - **The TMDS encoder** (`hw/video.snt`) gains TERC4 data islands, guard
+    bands and the HDMI preamble, plus audio sample, audio clock
+    regeneration and InfoFrame packets. At 720p a line's blanking is 370
+    pixels and a packet about 44, with 45,455 lines a second for 48,000
+    stereo samples: one packet a line keeps up.
+    [hdl-util/hdmi](https://github.com/hdl-util/hdmi) is the reference,
+    ported to Sinter rather than instantiated, so the twin still simulates
+    everything.

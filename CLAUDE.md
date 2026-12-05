@@ -52,8 +52,7 @@ docs/design/            design notes: triangle-pipeline.md (the rendering plan a
                         phases), setup-engine-brief.md (the setup engine spec),
                         setup-engine.md (its numerics, as built), host-interface.md
                         (registers and the host link; v1.0, figures v1.1),
-                        draw-speed.md (v1.1: faster drawing, same interface; done),
-                        audio.md (the I2S DAC, sound chip and HDMI audio plan; proposed)
+                        draw-speed.md (v1.1: faster drawing, same interface; done)
 docs/adr/               architecture decision records, NNNN-title.md
 docs/slides/            Typst architecture slides (Touying + Fletcher, the theme in
                         theme/pico.typ, Inter and JetBrains Mono); `just slides`
